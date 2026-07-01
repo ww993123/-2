@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>私有货盘图库管理系统</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css">
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      colors: {
+        primary: '#2878FF'
+      }
+    }
+  }
+}
+</script>
+<style>
+.img-card:hover { transform: scale(1.03); transition: 0.2s; }
+.table-scroll::-webkit-scrollbar { height: 6px; }
+.table-scroll::-webkit-scrollbar-thumb { background:#ccc; border-radius:3px; }
+input[type="file"] { cursor: pointer; }
+</style>
+</head>
+<body class="bg-gray-100 text-gray-800 min-h-screen">
+<!-- 登录弹窗（页面加载强制弹出） -->
+<div id="loginModal" class="fixed inset-0 bg-black/70 flex justify-center items-center z-[999] p-4">
+  <div class="bg-white rounded w-full max-w-sm p-6">
+    <h2 class="text-xl font-bold mb-4">私有货盘系统验证</h2>
+    <p class="text-sm text-gray-500 mb-3">输入管理密码解锁编辑权限，访客仅可浏览</p>
+    <input id="adminPwd" type="password" placeholder="请输入管理员密码" class="w-full border px-3 py-2.5 rounded mb-4">
+    <div class="flex gap-3">
+      <button onclick="visitorView()" class="flex-1 py-2 border rounded hover:bg-gray-100">访客只读查看</button>
+      <button onclick="loginAdmin()" class="flex-1 py-2 bg-primary text-white rounded hover:bg-blue-600">解锁编辑</button>
+    </div>
+    <p class="text-xs text-gray-400 mt-4">默认管理员密码：123456，可自行修改代码内密码</p>
+  </div>
+</div>
+<div class="flex flex-col min-h-screen hidden" id="mainWrap">
+  <!-- 顶部导航栏 -->
+  <header class="bg-primary text-white shadow-md py-3 px-6">
+    <div class="flex justify-between items-center flex-wrap gap-4">
+      <div class="text-xl font-bold flex items-center gap-2">
+        <i class="fa fa-archive"></i>私有货盘图库管理系统
+      </div>
+      <div class="flex gap-3 flex-wrap">
+        <button id="btnAdd" onclick="openAddModal()" class="bg-white text-primary px-4 py-2 rounded font-medium flex items-center gap-1 hidden">
+          <i class="fa fa-plus"></i> 新增货盘
+        </button>
+        <button id="btnExport" onclick="exportExcel()" class="bg-emerald-500 text-white px-4 py-2 rounded flex items-center gap-1 hidden">
+          <i class="fa fa-download"></i> 导出台账
+        </button>
+        <button onclick="logout()" class="bg-red-400 text-white px-4 py-2 rounded">退出编辑</button>
+      </div>
+    </div>
+  </header>
+  <div class="flex flex-1 overflow-hidden">
+    <!-- 左侧分类侧边栏 -->
+    <aside class="w-56 bg-white shadow p-4 hidden md:block overflow-y-auto">
+      <h3 class="font-bold text-lg mb-4 border-b pb-2">货盘分类</h3>
+      <div id="cateList" class="space-y-2 mb-6"></div>
+      <div id="cateOperWrap" class="border-t pt-4 hidden">
+        <input id="newCateInput" placeholder="输入分类名称" class="w-full border px-2 py-2 rounded text-sm mb-2">
+        <button onclick="addCategory()" class="w-full bg-primary text-white py-2 rounded text-sm">新增分类</button>
+      </div>
+    </aside>
+    <!-- 主内容区域 -->
+    <main class="flex-1 p-4 overflow-y-auto">
+      <!-- 搜索栏 -->
+      <div class="bg-white p-4 rounded shadow mb-4 flex flex-wrap gap-3 items-center">
+        <span class="font-medium whitespace-nowrap">搜索货号：</span>
+        <input id="searchText" placeholder="输入货号快速筛选" class="border px-3 py-2 flex-1 min-w-[220px]" oninput="renderList()">
+        <span class="md:hidden font-medium whitespace-nowrap">分类：</span>
+        <select id="mobileCateSel" class="border px-2 py-2 md:hidden min-w-[140px]" onchange="renderList()">
+          <option value="">全部分类</option>
+        </select>
+      </div>
+      <!-- 视图切换按钮 -->
+      <div class="mb-4 flex gap-3">
+        <button onclick="switchView('card')" id="btnCard" class="px-4 py-2 rounded flex items-center gap-1">
+          <i class="fa fa-th"></i> 图片卡片视图
+        </button>
+        <button onclick="switchView('table')" id="btnTable" class="px-4 py-2 rounded flex items-center gap-1">
+          <i class="fa fa-list"></i> 表格视图
+        </button>
+      </div>
+      <!-- 卡片图片视图 -->
+      <div id="cardView" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4"></div>
+      <!-- 表格视图 -->
+      <div id="tableView" class="hidden table-scroll overflow-x-auto bg-white rounded shadow">
+        <table class="w-full text-sm">
+          <thead class="bg-gray-800 text-white">
+            <tr>
+              <th class="p-3">预览图</th>
+              <th class="p-3">货号</th>
+              <th class="p-3">分类</th>
+              <th class="p-3">操作</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+      </div>
+      <!-- 空数据提示 -->
+      <div id="emptyTip" class="py-24 text-center text-gray-400 text-lg hidden">
+        <i class="fa fa-file-image-o text-5xl block mb-4"></i>暂无货盘图片数据
+      </div>
+    </main>
+  </div>
+</div>
+<!-- 新增/编辑弹窗 -->
+<div id="editModal" class="fixed inset-0 bg-black/60 hidden justify-center items-center z-50 p-4">
+  <div class="bg-white rounded w-full max-w-lg p-6 overflow-y-auto max-h-[90vh]">
+    <div class="flex justify-between items-center mb-5">
+      <h2 id="modalTitle" class="text-xl font-bold">新增货盘信息</h2>
+      <button onclick="closeModal()" class="text-gray-500 text-xl hover:text-red-500">
+        <i class="fa fa-times"></i>
+      </button>
+    </div>
+    <input type="hidden" id="editId">
+    <div class="space-y-5">
+      <div>
+        <label class="block font-medium mb-2">货号 <span class="text-red-500">*</span></label>
+        <input id="goodsNo" class="w-full border border-gray-300 px-3 py-2.5 rounded" placeholder="如 HP2026001">
+      </div>
+      <div>
+        <label class="block font-medium mb-2">所属分类 <span class="text-red-500">*</span></label>
+        <select id="cateSelect" class="w-full border border-gray-300 px-3 py-2.5 rounded"></select>
+      </div>
+      <div>
+        <label class="block font-medium mb-2">本地图片上传</label>
+        <input id="fileUpload" type="file" accept="image/jpeg,image/png,image/jpg" class="w-full border border-gray-300 px-3 py-2.5 rounded bg-gray-50">
+        <input id="imgUrl" type="hidden">
+        <div id="imgPreviewBox" class="mt-3 hidden border p-3 rounded bg-gray-50">
+          <p class="text-sm text-gray-500 mb-2">图片预览：</p>
+          <img id="previewImg" class="max-h-52 object-contain w-full">
+        </div>
+      </div>
+    </div>
+    <div class="flex justify-end gap-4 mt-7">
+      <button onclick="closeModal()" class="px-5 py-2.5 border border-gray-300 rounded hover:bg-gray-100">取消</button>
+      <button onclick="saveItem()" class="px-5 py-2.5 bg-primary text-white rounded hover:bg-blue-600">保存数据</button>
+    </div>
+  </div>
+</div>
+<!-- 大图弹窗（所有人均可查看） -->
+<div id="imgBigModal" class="fixed inset-0 bg-black/80 hidden justify-center items-center z-[60] p-4" onclick="closeBigImg()">
+  <img id="bigImg" class="max-w-full max-h-[90vh] object-contain">
+</div>
+<script>
+// ===================== 配置区：自行修改管理员密码 =====================
+const ADMIN_PASSWORD = "123456";
+const STORAGE_DATA = "pallet_img_data";
+const STORAGE_CATE = "pallet_cate_list";
+const STORAGE_ISADMIN = "pallet_is_admin";
+// ======================================================================
+let dataList = JSON.parse(localStorage.getItem(STORAGE_DATA)) || [];
+let cateList = JSON.parse(localStorage.getItem(STORAGE_CATE)) || ["A区货盘","B区货盘","成品货盘","原料货盘"];
+let viewType = "card";
+let isAdmin = false;
+window.onload = function(){
+  // 读取本地登录状态
+  const localAdmin = localStorage.getItem(STORAGE_ISADMIN);
+  if(localAdmin === "1"){
+    loginSuccess();
+  }
+  renderCate();
+  renderList();
+  bindFileUpload();
+  updateViewBtnStyle();
+}
+// 登录验证
+function loginAdmin(){
+  const inputPwd = document.getElementById("adminPwd").value.trim();
+  if(inputPwd === ADMIN_PASSWORD){
+    localStorage.setItem(STORAGE_ISADMIN, "1");
+    loginSuccess();
+  }else{
+    alert("密码错误，仅可使用访客浏览模式");
+  }
+}
+// 访客只读模式
+function visitorView(){
+  isAdmin = false;
+  document.getElementById("loginModal").classList.add("hidden");
+  document.getElementById("mainWrap").classList.remove("hidden");
+  refreshAdminBtn();
+}
+// 管理员登录成功
+function loginSuccess(){
+  isAdmin = true;
+  document.getElementById("loginModal").classList.add("hidden");
+  document.getElementById("mainWrap").classList.remove("hidden");
+  refreshAdminBtn();
+}
+// 退出管理员，切换只读
+function logout(){
+  localStorage.removeItem(STORAGE_ISADMIN);
+  isAdmin = false;
+  refreshAdminBtn();
+  alert("已退出编辑模式，当前为访客只读");
+}
+// 刷新所有编辑按钮显示/隐藏
+function refreshAdminBtn(){
+  // 顶部新增、导出按钮
+  document.getElementById("btnAdd").classList.toggle("hidden", !isAdmin);
+  document.getElementById("btnExport").classList.toggle("hidden", !isAdmin);
+  // 左侧新增分类区域
+  document.getElementById("cateOperWrap").classList.toggle("hidden", !isAdmin);
+  renderList();
+  renderCate();
+}
+// 图片上传绑定
+function bindFileUpload(){
+  const fileInput = document.getElementById("fileUpload");
+  fileInput.onchange = function(e){
+    const file = e.target.files[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload = function(ev){
+      const base64Img = ev.target.result;
+      document.getElementById("imgUrl").value = base64Img;
+      const previewBox = document.getElementById("imgPreviewBox");
+      const previewImg = document.getElementById("previewImg");
+      previewImg.src = base64Img;
+      previewBox.classList.remove("hidden");
+    }
+    reader.readAsDataURL(file);
+  }
+}
+// 渲染分类
+function renderCate(){
+  const cateDom = document.getElementById("cateList");
+  const selDom = document.getElementById("cateSelect");
+  const mobileSel = document.getElementById("mobileCateSel");
+  cateDom.innerHTML = "";
+  selDom.innerHTML = "";
+  mobileSel.innerHTML = "<option value=''>全部分类</option>";
+  cateList.forEach((cate, idx)=>{
+    let delBtn = isAdmin ? `<button onclick="delCate(${idx})" class="text-red-400 text-sm"><i class="fa fa-trash"></i></button>` : "";
+    cateDom.innerHTML += `
+      <div class="flex justify-between items-center bg-gray-50 p-3 rounded cursor-pointer hover:bg-blue-50" onclick="filterByCate('${cate}')">
+        <span>${cate}</span>
+        ${delBtn}
+      </div>`;
+    selDom.innerHTML += `<option value="${cate}">${cate}</option>`;
+    mobileSel.innerHTML += `<option value="${cate}">${cate}</option>`;
+  })
+  saveCateLocal();
+}
+// 新增分类（仅管理员）
+function addCategory(){
+  if(!isAdmin) return alert("访客无操作权限，请输入密码解锁");
+  const val = document.getElementById("newCateInput").value.trim();
+  if(!val) return alert("请输入分类名称");
+  if(cateList.includes(val)) return alert("该分类已存在");
+  cateList.push(val);
+  document.getElementById("newCateInput").value = "";
+  renderCate();
+  renderList();
+}
+// 删除分类（仅管理员）
+function delCate(idx){
+  if(!isAdmin) return alert("访客无操作权限");
+  if(!confirm("确定删除该分类？关联货盘数据不会删除")) return;
+  cateList.splice(idx,1);
+  renderCate();
+  renderList();
+}
+let filterCate = "";
+function filterByCate(cate){
+  filterCate = cate;
+  renderList();
+}
+function updateViewBtnStyle(){
+  const btnCard = document.getElementById("btnCard");
+  const btnTable = document.getElementById("btnTable");
+  if(viewType === "card"){
+    btnCard.className = "px-4 py-2 rounded flex items-center gap-1 bg-primary text-white";
+    btnTable.className = "px-4 py-2 rounded flex items-center gap-1 bg-gray-200";
+  }else{
+    btnCard.className = "px-4 py-2 rounded flex items-center gap-1 bg-gray-200";
+    btnTable.className = "px-4 py-2 rounded flex items-center gap-1 bg-primary text-white";
+  }
+}
+function switchView(type){
+  viewType = type;
+  document.getElementById("cardView").classList.toggle("hidden", type !== "card");
+  document.getElementById("tableView").classList.toggle("hidden", type !== "table");
+  updateViewBtnStyle();
+}
+// 渲染列表：管理员显示编辑删除，访客隐藏
+function renderList(){
+  const keyword = document.getElementById("searchText").value.toLowerCase();
+  const mobileCate = document.getElementById("mobileCateSel").value;
+  const targetCate = mobileCate || filterCate;
+  let filter = dataList.filter(item=>{
+    const matchNo = item.goodsNo.toLowerCase().includes(keyword);
+    const matchCate = targetCate ? item.category === targetCate : true;
+    return matchNo && matchCate;
+  })
+  const emptyTip = document.getElementById("emptyTip");
+  const cardBox = document.getElementById("cardView");
+  const tableBox = document.getElementById("tableBody");
+  if(filter.length === 0){
+    emptyTip.classList.remove("hidden");
+    cardBox.innerHTML = "";
+    tableBox.innerHTML = "";
+    return;
+  }
+  emptyTip.classList.add("hidden");
+  // 卡片视图
+  let cardHtml = "";
+  filter.forEach(item=>{
+    let operateHtml = "";
+    if(isAdmin){
+      operateHtml = `
+        <div class="mt-3 flex gap-4">
+          <button onclick="editItem('${item.id}')" class="text-blue-500 text-sm flex items-center gap-1">
+            <i class="fa fa-edit"></i>编辑
+          </button>
+          <button onclick="delItem('${item.id}')" class="text-red-500 text-sm flex items-center gap-1">
+            <i class="fa fa-trash"></i>删除
+          </button>
+        </div>`;
+    }
+    cardHtml += `
+    <div class="img-card bg-white rounded shadow overflow-hidden">
+      <div class="h-48 bg-gray-100 flex items-center justify-center cursor-pointer" onclick="openBigImg('${item.imgUrl}')">
+        ${item.imgUrl ? `<img src="${item.imgUrl}" class="h-full w-full object-contain">` : '<i class="fa fa-picture-o text-4xl text-gray-300"></i>'}
+      </div>
+      <div class="p-3">
+        <div class="font-bold">货号：${item.goodsNo}</div>
+        <div class="text-gray-500 text-sm">分类：${item.category}</div>
+        ${operateHtml}
+      </div>
+    </div>`
+  })
+  cardBox.innerHTML = cardHtml;
+  // 表格视图
+  let tableHtml = "";
+  filter.forEach(item=>{
+    let tableOper = "";
+    if(isAdmin){
+      tableOper = `
+        <button onclick="editItem('${item.id}')" class="text-blue-500 mr-4">编辑</button>
+        <button onclick="delItem('${item.id}')" class="text-red-500">删除</button>
+      `;
+    }
+    tableHtml += `
+    <tr class="border-b hover:bg-gray-50">
+      <td class="p-3">
+        <div class="w-16 h-12 bg-gray-100 flex items-center justify-center cursor-pointer" onclick="openBigImg('${item.imgUrl}')">
+          ${item.imgUrl ? `<img src="${item.imgUrl}" class="h-full object-contain">` : "-"}
+        </div>
+      </td>
+      <td class="p-3 font-medium">${item.goodsNo}</td>
+      <td class="p-3">${item.category}</td>
+      <td class="p-3">${tableOper}</td>
+    </tr>`
+  })
+  tableBox.innerHTML = tableHtml;
+}
+// 大图预览（所有人可用）
+function openBigImg(url){
+  if(!url) return alert("当前记录无上传图片");
+  const modal = document.getElementById("imgBigModal");
+  const img = document.getElementById("bigImg");
+  img.src = url;
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+}
+function closeBigImg(){
+  document.getElementById("imgBigModal").classList.add("hidden");
+  document.getElementById("imgBigModal").classList.remove("flex");
+}
+// 弹窗新增
+function openAddModal(){
+  if(!isAdmin) return alert("访客无新增权限，请输入管理密码");
+  document.getElementById("modalTitle").innerText = "新增货盘信息";
+  document.getElementById("editId").value = "";
+  document.getElementById("goodsNo").value = "";
+  document.getElementById("imgUrl").value = "";
+  document.getElementById("fileUpload").value = "";
+  document.getElementById("imgPreviewBox").classList.add("hidden");
+  const modal = document.getElementById("editModal");
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+}
+function closeModal(){
+  const modal = document.getElementById("editModal");
+  modal.classList.add("hidden");
+  modal.classList.remove("flex");
+}
+// 保存数据（仅管理员）
+function saveItem(){
+  if(!isAdmin) return alert("访客无保存权限");
+  const id = document.getElementById("editId").value;
+  const goodsNo = document.getElementById("goodsNo").value.trim();
+  const category = document.getElementById("cateSelect").value;
+  const imgUrl = document.getElementById("imgUrl").value;
+  if(!goodsNo) return alert("请填写货号！");
+  if(!category) return alert("请选择所属分类！");
+  const row = {
+    id: id || Date.now().toString(),
+    goodsNo,
+    category,
+    imgUrl
+  }
+  if(id){
+    const idx = dataList.findIndex(i=>i.id === id);
+    dataList[idx] = row;
+  }else{
+    dataList.unshift(row);
+  }
+  saveDataLocal();
+  renderList();
+  closeModal();
+}
+// 编辑数据（仅管理员）
+function editItem(id){
+  if(!isAdmin) return alert("访客无编辑权限");
+  const item = dataList.find(i=>i.id === id);
+  if(!item) return;
+  document.getElementById("editId").value = item.id;
+  document.getElementById("goodsNo").value = item.goodsNo;
+  document.getElementById("cateSelect").value = item.category;
+  document.getElementById("imgUrl").value = item.imgUrl;
+  document.getElementById("fileUpload").value = "";
+  if(item.imgUrl){
+    document.getElementById("previewImg").src = item.imgUrl;
+    document.getElementById("imgPreviewBox").classList.remove("hidden");
+  }else{
+    document.getElementById("imgPreviewBox").classList.add("hidden");
+  }
+  document.getElementById("modalTitle").innerText = "编辑货盘信息";
+  const modal = document.getElementById("editModal");
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+}
+// 删除（仅管理员）
+function delItem(id){
+  if(!isAdmin) return alert("访客无删除权限");
+  if(!confirm("确定永久删除这条货盘记录吗？")) return;
+  dataList = dataList.filter(i=>i.id !== id);
+  saveDataLocal();
+  renderList();
+}
+function saveDataLocal(){
+  localStorage.setItem(STORAGE_DATA, JSON.stringify(dataList));
+}
+function saveCateLocal(){
+  localStorage.setItem(STORAGE_CATE, JSON.stringify(cateList));
+}
+// 导出Excel（仅管理员）
+function exportExcel(){
+  if(!isAdmin) return alert("访客无导出权限");
+  if(dataList.length === 0) return alert("暂无任何货盘数据，无法导出");
+  const exportArr = dataList.map(item=>({
+    "货号": item.goodsNo,
+    "分类": item.category,
+    "图片状态": item.imgUrl ? "已上传图片" : "无图片"
+  }))
+  const sheet = XLSX.utils.json_to_sheet(exportArr);
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, "货盘图库台账");
+  XLSX.writeFile(book, "货盘图片货号台账.xlsx");
+}
+</script>
+</body>
+</html>
